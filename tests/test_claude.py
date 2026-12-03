@@ -12,6 +12,7 @@ from click.testing import CliRunner
 
 from eve.claude import commands, store
 from eve.cli import cli
+from eve.console import console
 
 POSIX = os.name != "nt"  # Windows has no owner/group/other bits to check
 TOKEN_A = "sk-ant-oat01-aaaaaaaaaaaaaaaaaaaa-AAAAAA"
@@ -21,6 +22,8 @@ SETTINGS = {"permissions": {"allow": ["Bash(ls)"]}, "model": "opus", "env": {"FO
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
+    # Messages carry long paths (very long on Windows); don't let an 80-column terminal wrap them.
+    monkeypatch.setattr(console, "_width", 240)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     for key in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):

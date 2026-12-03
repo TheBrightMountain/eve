@@ -6,10 +6,15 @@ them up. The uninstaller refuses rather than trusting the README.
 """
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
 import pytest
+
+pytestmark = pytest.mark.skipif(
+    os.name == "nt", reason="install.sh is the Linux installer; Windows installs with `uv tool install`"
+)
 
 SCRIPT = Path(__file__).resolve().parent.parent / "install.sh"
 

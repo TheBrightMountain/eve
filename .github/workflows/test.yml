@@ -13,6 +13,8 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         python: ["3.10", "3.14"]
     runs-on: ${{ matrix.os }}
+    env:
+      COLUMNS: "200" # rich wraps at 80 without a terminal, splitting the text tests look for
     steps:
       - uses: actions/checkout@v4
         with:
