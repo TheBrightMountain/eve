@@ -22,8 +22,8 @@ SETTINGS = {"permissions": {"allow": ["Bash(ls)"]}, "model": "opus", "env": {"FO
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    # Messages carry long paths (very long on Windows); don't let an 80-column terminal wrap them.
-    monkeypatch.setattr(console, "_width", 240)
+    # Messages carry long paths (very long on Windows); keep wrapping out of the way.
+    monkeypatch.setattr(console, "_width", 1000)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     for key in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
@@ -35,8 +35,17 @@ def env(tmp_path, monkeypatch):
     return {"settings": settings, "tmp": tmp_path}
 
 
+class Out(str):
+    """CLI output, compared with line breaks collapsed: rich wraps long paths wherever the width runs out."""
+
+    def __contains__(self, text):
+        return " ".join(text.split()) in " ".join(self.split())
+
+
 def run(*args, input=None):
-    return CliRunner().invoke(cli, ["claude", *args], input=input)
+    res = CliRunner().invoke(cli, ["claude", *args], input=input)
+    res.out = Out(res.output)
+    return res
 
 
 def settings_data(env):
@@ -73,7 +82,7 @@ def test_add_prompts_hidden_when_token_left_out(env):
 def test_add_refuses_existing_name_without_force(env):
     run("add", "a", "--token", TOKEN_A)
     res = run("add", "a", "--token", TOKEN_B)
-    assert res.exit_code == 1 and "--force" in res.output
+    assert res.exit_code == 1 and "--force" in res.out
     assert store.load_accounts()["a"]["token"] == TOKEN_A
 
 
@@ -93,7 +102,7 @@ def test_add_rejects_bad_names(env, name):
 
 def test_add_warns_on_odd_token_but_saves(env):
     res = run("add", "a", "--token", "not-a-setup-token")
-    assert res.exit_code == 0 and "doesn't look like" in res.output
+    assert res.exit_code == 0 and "doesn't look like" in res.out
     assert "a" in store.load_accounts()
 
 
@@ -110,7 +119,7 @@ def test_use_sets_only_the_token_and_keeps_the_rest(env):
     assert {k: v for k, v in data.items() if k != "env"} == {k: v for k, v in SETTINGS.items() if k != "env"}
     if POSIX:
         assert stat.S_IMODE(env["settings"].stat().st_mode) == 0o664
-    assert "Restart" in res.output
+    assert "Restart" in res.out
 
 
 def test_use_switches_between_accounts(env):
@@ -138,7 +147,7 @@ def test_use_default_keeps_other_env_keys(env):
 
 def test_use_default_when_already_default(env):
     res = run("use", "--default")
-    assert res.exit_code == 0 and "Already" in res.output
+    assert res.exit_code == 0 and "Already" in res.out
     assert settings_data(env) == SETTINGS
 
 
@@ -150,7 +159,7 @@ def test_use_needs_exactly_one_of_name_or_default(env):
 
 def test_use_unknown_account(env):
     res = run("use", "nope")
-    assert res.exit_code == 1 and "No saved account" in res.output
+    assert res.exit_code == 1 and "No saved account" in res.out
 
 
 def test_use_creates_missing_settings(env):
@@ -166,7 +175,7 @@ def test_use_refuses_invalid_settings_json(env):
     env["settings"].write_text("{ not json")
     add_both()
     res = run("use", "a")
-    assert res.exit_code == 1 and "won't touch it" in res.output
+    assert res.exit_code == 1 and "won't touch it" in res.out
     assert env["settings"].read_text() == "{ not json"
 
 
@@ -188,7 +197,7 @@ def test_use_warns_about_unknown_token_it_replaces(env):
     env["settings"].write_text(json.dumps({"env": {"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-someone-else"}}))
     add_both()
     res = run("use", "a")
-    assert "doesn't know" in res.output
+    assert "doesn't know" in res.out
     assert settings_data(env)["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == TOKEN_A
 
 
@@ -199,9 +208,9 @@ def test_use_warns_about_sources_that_win(env, monkeypatch):
     add_both()
     res = run("use", "a")
     assert res.exit_code == 0
-    assert "ANTHROPIC_API_KEY is set in your shell" in res.output
-    assert "apiKeyHelper" in res.output
-    assert "exported in this shell" in res.output
+    assert "ANTHROPIC_API_KEY is set in your shell" in res.out
+    assert "apiKeyHelper" in res.out
+    assert "exported in this shell" in res.out
 
 
 def test_use_warns_on_expired_token(env):
@@ -209,7 +218,7 @@ def test_use_warns_on_expired_token(env):
     accounts = store.load_accounts()
     accounts["a"]["added"] = "2020-01-01"
     store.save_accounts(accounts)
-    assert "probably expired" in run("use", "a").output
+    assert "probably expired" in run("use", "a").out
 
 
 # -- ls / rm ---------------------------------------------------------------------------------------
@@ -227,7 +236,7 @@ def test_ls_marks_default_then_the_active_account(env):
 
 def test_ls_flags_unknown_token(env):
     env["settings"].write_text(json.dumps({"env": {"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-mystery"}}))
-    assert "doesn't know" in run("ls").output
+    assert "doesn't know" in run("ls").out
 
 
 def test_rm_active_falls_back_to_default(env):
@@ -279,7 +288,7 @@ def test_settings_locked_by_another_program_gives_a_clear_error(env, monkeypatch
 
     monkeypatch.setattr(store.Path, "replace", locked)
     res = run("use", "a")
-    assert res.exit_code == 1 and "Couldn't write" in res.output and "held open" in res.output
+    assert res.exit_code == 1 and "Couldn't write" in res.out and "held open" in res.out
     assert settings_data(env) == SETTINGS
     assert not [p for p in env["tmp"].rglob("*") if p.name.endswith(".eve-tmp")]
 
