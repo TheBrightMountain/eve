@@ -20,6 +20,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}
+          activate-environment: true
       - run: uv pip install -e ".[test]"
       - run: uv run --no-sync ruff check eve tests
       - run: uv run --no-sync ruff format --check eve tests
