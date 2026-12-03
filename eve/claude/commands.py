@@ -35,10 +35,18 @@ def _wrote(path, what):
     info(f"{what} env.{TOKEN_KEY} in {path}")
 
 
+def _is_windows():
+    return os.name == "nt"
+
+
 def _warn_shell_token():
     if os.environ.get(TOKEN_KEY):
         warning(f"{TOKEN_KEY} is also exported in this shell - Claude started from it may use that one instead.")
-        info(f"unset {TOKEN_KEY}   (and remove it from ~/.bashrc if it's there)")
+        if _is_windows():
+            info(f"Remove-Item Env:{TOKEN_KEY}   (and if it's saved for your user:")
+            info(f"[Environment]::SetEnvironmentVariable('{TOKEN_KEY}', $null, 'User'))")
+        else:
+            info(f"unset {TOKEN_KEY}   (and remove it from ~/.bashrc if it's there)")
 
 
 @click.command("ls")

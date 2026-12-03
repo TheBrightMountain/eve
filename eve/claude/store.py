@@ -14,6 +14,7 @@ import contextlib
 import json
 import os
 import sys
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -24,6 +25,7 @@ TOKEN_PREFIX = "sk-ant-oat"
 TOKEN_LIFETIME = timedelta(days=365)
 # Auth sources Claude Code ranks above CLAUDE_CODE_OAUTH_TOKEN.
 OVERRIDING_ENV = ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")
+REPLACE_ATTEMPTS = 20
 
 
 class ClaudeError(RuntimeError):
@@ -47,15 +49,35 @@ def reporting():
 
 
 def _write_json(path, data, mode):
-    """Write atomically, with `mode` set before any content lands on disk."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """Write atomically, with `mode` set before any content lands on disk.
+
+    Always LF and UTF-8, on Windows too. Windows refuses to replace a file that
+    another program (a running Claude, an editor, antivirus) has open for a
+    moment, so the swap is retried briefly before giving up with a clear error.
+    """
     tmp = path.with_name(f".{path.name}.eve-tmp")
-    tmp.unlink(missing_ok=True)
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-    os.chmod(tmp, mode)  # O_CREAT's mode is filtered by the umask
-    tmp.replace(path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.unlink(missing_ok=True)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        fd = os.open(tmp, flags, mode)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        os.chmod(tmp, mode)  # O_CREAT's mode is filtered by the umask
+        for attempt in range(REPLACE_ATTEMPTS):
+            try:
+                tmp.replace(path)
+                return
+            except PermissionError:
+                if attempt == REPLACE_ATTEMPTS - 1:
+                    raise
+                time.sleep(0.1)
+    except OSError as exc:
+        tmp.unlink(missing_ok=True)
+        raise ClaudeError(
+            f"Couldn't write {path} ({exc.strerror or exc}).",
+            "Is it read-only, or held open by another program? Close that and try again.",
+        ) from exc
 
 
 def today():

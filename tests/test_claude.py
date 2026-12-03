@@ -10,9 +10,10 @@ import stat
 import pytest
 from click.testing import CliRunner
 
-from eve.claude import store
+from eve.claude import commands, store
 from eve.cli import cli
 
+POSIX = os.name != "nt"  # Windows has no owner/group/other bits to check
 TOKEN_A = "sk-ant-oat01-aaaaaaaaaaaaaaaaaaaa-AAAAAA"
 TOKEN_B = "sk-ant-oat01-bbbbbbbbbbbbbbbbbbbb-BBBBBB"
 SETTINGS = {"permissions": {"allow": ["Bash(ls)"]}, "model": "opus", "env": {"FOO": "bar"}, "theme": "dark"}
@@ -51,7 +52,8 @@ def test_add_saves_token_owner_only(env):
     res = run("add", "a", "--token", TOKEN_A)
     assert res.exit_code == 0, res.output
     path = store.store_path()
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    if POSIX:
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
     saved = json.loads(path.read_text())["accounts"]["a"]
     assert saved["token"] == TOKEN_A and saved["added"]
     assert TOKEN_A not in res.output  # only the tail is shown
@@ -103,7 +105,8 @@ def test_use_sets_only_the_token_and_keeps_the_rest(env):
     assert data["env"] == {"FOO": "bar", "CLAUDE_CODE_OAUTH_TOKEN": TOKEN_B}
     assert list(data) == list(SETTINGS)  # key order kept
     assert {k: v for k, v in data.items() if k != "env"} == {k: v for k, v in SETTINGS.items() if k != "env"}
-    assert stat.S_IMODE(env["settings"].stat().st_mode) == 0o664
+    if POSIX:
+        assert stat.S_IMODE(env["settings"].stat().st_mode) == 0o664
     assert "Restart" in res.output
 
 
@@ -152,7 +155,8 @@ def test_use_creates_missing_settings(env):
     add_both()
     assert run("use", "a").exit_code == 0
     assert settings_data(env) == {"env": {"CLAUDE_CODE_OAUTH_TOKEN": TOKEN_A}}
-    assert stat.S_IMODE(env["settings"].stat().st_mode) == 0o600
+    if POSIX:
+        assert stat.S_IMODE(env["settings"].stat().st_mode) == 0o600
 
 
 def test_use_refuses_invalid_settings_json(env):
@@ -167,7 +171,10 @@ def test_use_follows_symlinked_settings(env):
     real = env["tmp"] / "dotfiles" / "settings.json"
     real.parent.mkdir()
     env["settings"].rename(real)
-    env["settings"].symlink_to(real)
+    try:
+        env["settings"].symlink_to(real)
+    except OSError:
+        pytest.skip("this Windows account can't create symlinks")
     add_both()
     assert run("use", "a").exit_code == 0
     assert env["settings"].is_symlink()
@@ -246,3 +253,61 @@ def test_no_temp_files_left_behind(env):
     leftovers = [p for p in env["tmp"].rglob("*") if p.name.endswith(".eve-tmp")]
     assert leftovers == []
     assert not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")
+
+
+# -- cross-platform --------------------------------------------------------------------------------
+
+
+def test_files_are_written_with_lf_endings(env):
+    add_both()
+    run("use", "a")
+    for path in (env["settings"], store.store_path()):
+        raw = path.read_bytes()
+        assert b"\r\n" not in raw and raw.endswith(b"}\n")
+
+
+def test_settings_locked_by_another_program_gives_a_clear_error(env, monkeypatch):
+    add_both()
+    monkeypatch.setattr(store, "REPLACE_ATTEMPTS", 2)
+    monkeypatch.setattr(store.time, "sleep", lambda s: None)
+
+    def locked(self, target):
+        raise PermissionError(13, "The process cannot access the file")
+
+    monkeypatch.setattr(store.Path, "replace", locked)
+    res = run("use", "a")
+    assert res.exit_code == 1 and "Couldn't write" in res.output and "held open" in res.output
+    assert settings_data(env) == SETTINGS
+    assert not [p for p in env["tmp"].rglob("*") if p.name.endswith(".eve-tmp")]
+
+
+def test_replace_is_retried_when_briefly_locked(env, monkeypatch):
+    add_both()
+    monkeypatch.setattr(store.time, "sleep", lambda s: None)
+    real_replace, calls = store.Path.replace, []
+
+    def flaky(self, target):
+        calls.append(target)
+        if len(calls) < 3:
+            raise PermissionError(13, "locked")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(store.Path, "replace", flaky)
+    assert run("use", "a").exit_code == 0
+    assert settings_data(env)["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == TOKEN_A
+
+
+@pytest.mark.parametrize(("windows", "expected"), [(True, "Remove-Item Env:"), (False, "unset ")])
+def test_shell_token_hint_fits_the_platform(env, monkeypatch, windows, expected):
+    monkeypatch.setattr(commands, "_is_windows", lambda: windows)
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "y")
+    out = run("use", "--default").output
+    assert expected in out
+
+
+def test_paths_follow_home_when_no_overrides(env, monkeypatch, tmp_path):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    monkeypatch.delenv("XDG_CONFIG_HOME")
+    monkeypatch.setattr(store.Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    assert store.settings_path() == tmp_path / "home" / ".claude" / "settings.json"
+    assert store.store_path() == tmp_path / "home" / ".config" / "eve" / "claude.json"
