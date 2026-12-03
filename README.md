@@ -368,6 +368,12 @@ Unlike `eve aws`, **this stores secrets**: the tokens live in
 `~/.config/eve/claude.json`, readable only by you. The active one is also in
 Claude's settings file, in plain text.
 
+On Windows the same files are `%USERPROFILE%\.config\eve\claude.json` and
+`%USERPROFILE%\.claude\settings.json`; there the token file is protected by your
+user profile's permissions rather than file mode bits. If a running Claude or an
+editor briefly holds `settings.json` open, eve retries, then tells you what's
+blocking it.
+
 Token sessions have no claude.ai connectors and no Remote Control - that needs
 a full `/login`, so `use --default` brings them back. `use` also warns when
 something would override the token (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
