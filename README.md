@@ -344,3 +344,31 @@ The `moodle` type adds recipes `purge`, `upgrade`, `cron` and `reset-password`
 (run as `www-data`). When a service runs several tasks or a task has several
 containers, eve uses the flag, then the configured default, then the only one -
 and otherwise asks.
+
+## `eve claude`
+
+Switch every Claude Code session between Claude accounts - say, onto your second
+subscription when the first hits its usage limit, and back again.
+
+```
+claude setup-token                 once per account: sign in to it in the browser, copy the token
+eve claude add <name>              save it (pasted at a hidden prompt; --token T also works, --force replaces)
+eve claude use <name>              every new Claude session uses that account
+eve claude use --default           back to the account you signed in to with /login
+eve claude ls                      saved accounts, * = in use, token tail, expiry (~1 year after adding)
+eve claude rm <name>               forget one (if it's in use, falls back to /login first)
+```
+
+`use` sets one key, `env.CLAUDE_CODE_OAUTH_TOKEN`, in `~/.claude/settings.json`
+(or `$CLAUDE_CONFIG_DIR/settings.json`) and leaves everything else in the file
+alone; `--default` removes it. Which account is current is read back from that
+file, never stored separately. Restart running Claude sessions to switch them.
+
+Unlike `eve aws`, **this stores secrets**: the tokens live in
+`~/.config/eve/claude.json`, readable only by you. The active one is also in
+Claude's settings file, in plain text.
+
+Token sessions have no claude.ai connectors and no Remote Control - that needs
+a full `/login`, so `use --default` brings them back. `use` also warns when
+something would override the token (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+`apiKeyHelper`, or `CLAUDE_CODE_OAUTH_TOKEN` exported in your shell).
