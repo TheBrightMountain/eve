@@ -44,15 +44,20 @@ privileged commands from an elevated PowerShell.
 ### Updating
 
 ```bash
-uv tool upgrade eve
+eve update        # -n shows the commands without running them
 ```
 
-Re-fetches the latest commit on `main`. If you installed from a clone instead,
-that would rebuild from your local directory — pull first:
+It works out where eve was installed from and does the right thing:
 
-```bash
-cd /path/to/eve && git pull && ./install.sh
-```
+- **from GitHub** — `uv tool upgrade --reinstall eve`, which re-fetches the latest commit on `main`
+- **from a clone** — `git pull --ff-only` in that clone, then `uv tool install --force --reinstall` from it
+  (`--no-pull` skips the pull and installs what is checked out)
+- **from a clone that has since been moved or deleted**, or from somewhere it can't tell —
+  reinstalls from GitHub, so later updates come from there
+
+Either way the tool is rebuilt from scratch, which also repairs it after a
+system Python upgrade has left the old one pointing at an interpreter that
+is gone.
 
 The `/usr/local/bin` link survives either, because it points at
 `~/.local/bin/eve`, which uv recreates on every install.
@@ -95,6 +100,31 @@ hand.
 
 `make install` / `make test` also work if you have make — the Makefile just
 delegates to `install.sh`.
+
+## `eve device`, `eve wake`, `eve ssh`
+
+Remember your machines once, then wake and reach them by name:
+
+```bash
+eve device add battlestation -a bs --mac 9C:6B:00:36:2B:BC --ip 10.0.0.73 \
+    --host battlestation.bicorn-luma.ts.net --user nms
+eve device ls
+eve device edit bs --port 2222 --unset host -a rig --drop-alias bs
+eve device remove bs            # or rm; -y skips the question
+
+eve wake battlestation          # wake-on-LAN magic packet; --wait to block until it pings
+eve ssh bs                      # ssh nms@battlestation.bicorn-luma.ts.net
+eve ssh bs -L 8080:localhost:80 uptime    # anything after the name goes to ssh
+```
+
+A device answers to its name or any alias. Fields: `mac`, `ip`, `host`
+(what ssh dials if not the ip), `user`, `port`, `broadcast`, `note` - all
+optional. They live in `~/.config/eve/devices.json`.
+
+`wake` broadcasts on the LAN (the configured `broadcast`, the ip's /24, then
+255.255.255.255), so it only works from the same network - a VPN like
+Tailscale doesn't carry it. The target needs wake-on-LAN enabled in its
+BIOS/UEFI and, on Windows, in the network adapter's power settings.
 
 ## `eve route`
 
@@ -273,78 +303,6 @@ automatic ones are handed back to whatever set them.
 
 New DNS fixes a poisoned answer, not a DPI block — that needs `eve route`.
 
-## `eve aws`
-
-Run the AWS chores of an ECS project without retyping the commands. Pick an
-account and a project once, then act on it. Every step prints the real `aws` /
-`docker` command it runs (`-q` hides them, `-n` shows what would change without
-changing anything).
-
-```
-eve aws account ls                       accounts (AWS CLI profiles), which is current, signed in or not
-eve aws account add <name> --region R    save a new account and sign in (aws login)
-eve aws account login <name>             make it current; signs in only if the session expired
-eve aws account edit <name> [--name NEW] [--region R]
-eve aws account logout [<name>]  |  rm <name>          (`acc` works as a short alias)
-
-eve aws project ls  |  show [<name>]  |  keys
-eve aws project add <name> --type ecs|moodle --account A [--path P] [--from FILE]
-eve aws project set <name> <key> <value...>  |  unset <name> <key>
-eve aws project edit <name> [--name N] [--path P] [--type T] [--account A]   (no options: open in $EDITOR)
-eve aws project enter <name>             make it current, switch to its account, sign in if needed
-eve aws project leave  |  rm <name>  |  types
-eve aws project export <name> [-o FILE]  |  import <file> [--name N] [--account A] [--path P]
-
-eve aws status                           services, database, ALB targets, site HTTP code
-eve aws park | unpark                    services → 0 + stop the DB  /  start the DB → services back
-eve aws logs <svc> [--since 10m] [-f] [-g PATTERN]
-eve aws exec <svc> [-t TASK] [-c CONTAINER] [-u USER] [-- CMD]
-eve aws run [<recipe>] [-s SVC]          named commands from the project type and the project
-eve aws push [--tag T] [--allow-dirty]   tag local images with the git commit, push to ECR
-eve aws files [<prefix>]                 list the project's files bucket
-```
-
-Any action takes `-P <project>` to target a project without entering it, and
-`EVE_AWS_PROJECT` overrides the current project for one shell.
-
-**Accounts** are ordinary AWS CLI profiles in `~/.aws/config`, signed in with
-`aws login`; eve stores no credentials.
-
-**Projects** are one JSON file each in `~/.config/eve/aws/projects/` - outside
-any repo, so none of your AWS IDs get committed. Share one with
-`project export` (drops this machine's `path`) and `project import`:
-
-```json
-{
-  "name": "moodle-lab", "type": "moodle", "account": "default",
-  "account_id": "261732724428",
-  "path": "/home/nms/moodle-aws",
-  "cluster": "moodle",
-  "services": ["moodle-web", "moodle-cron"],
-  "default_service": "web",
-  "containers": {"web": "php"},
-  "db_id": "moodle-db",
-  "target_group_arn": "arn:aws:elasticloadbalancing:...",
-  "site_url": "https://mdl.example.com",
-  "log_group": "/ecs/moodle",
-  "registry": "261732724428.dkr.ecr.ap-southeast-2.amazonaws.com",
-  "repos": ["moodle-php", "moodle-nginx"],
-  "files_bucket": "moodle-files-261732724428",
-  "recipes": {"hello": {"cmd": "echo hi", "service": "cron"}},
-  "resources": {"vpc": "vpc-...", "subnets": "subnet-... subnet-..."}
-}
-```
-
-`eve aws project keys` explains each key. `account_id` turns on the safety
-check: actions that change things refuse to run in any other account. An old
-`KEY=VALUE` `ids.txt` can be brought in with `project add --from`, and projects
-from earlier eve versions are converted automatically.
-
-The `moodle` type adds recipes `purge`, `upgrade`, `cron` and `reset-password`
-(run as `www-data`). When a service runs several tasks or a task has several
-containers, eve uses the flag, then the configured default, then the only one -
-and otherwise asks.
-
 ## `eve claude`
 
 Switch every Claude Code session between Claude accounts - say, onto your second
@@ -364,7 +322,7 @@ eve claude rm <name>               forget one (if it's in use, falls back to /lo
 alone; `--default` removes it. Which account is current is read back from that
 file, never stored separately. Restart running Claude sessions to switch them.
 
-Unlike `eve aws`, **this stores secrets**: the tokens live in
+Unlike the rest of eve, **this stores secrets**: the tokens live in
 `~/.config/eve/claude.json`, readable only by you. The active one is also in
 Claude's settings file, in plain text.
 
