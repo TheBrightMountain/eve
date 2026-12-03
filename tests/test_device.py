@@ -157,6 +157,8 @@ def test_ssh_builds_command_and_passes_args(config, monkeypatch):
     add_bs("--port", "2222")
     calls = []
     monkeypatch.setattr(commands.os, "execvp", lambda prog, cmd: calls.append(cmd))
+    # Windows takes the subprocess.call path instead of execvp (see eve ssh).
+    monkeypatch.setattr(commands.subprocess, "call", lambda cmd: calls.append(cmd) or 0)
     monkeypatch.setattr(commands.shutil, "which", lambda prog: "/usr/bin/ssh")
     result = run("ssh", "bs", "-L", "8080:localhost:80", "uptime")
     assert result.exit_code == 0, result.output
